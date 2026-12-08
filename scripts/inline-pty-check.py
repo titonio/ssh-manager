@@ -1694,6 +1694,123 @@ def scenario_manage_edit():
     check("no alternate screen on any edit path", not d.screen.alt_screen)
 
 
+def scenario_usage():
+    """The list leads with the target connected to most, on the real binary.
+
+    The whole loop runs against a real terminal and a real `sshm`: a throwaway
+    HOME holding a seeded store whose *alphabetically last* row is the one the
+    user has connected to most, so alias order and use order visibly disagree
+    and a build that never counted anything cannot pass. Each connect is a real
+    Enter that hands the terminal to a real `ssh` — pointed at a port nothing
+    listens on, so it is refused at once and the frame's settle is the only
+    thing on the glass.
+
+    The verdicts are read back out of `connections.json`, because the count is
+    only worth anything if the next process reads it off the disk.
+    """
+    home = tempfile.mkdtemp(prefix="sshm-pty-usage-")
+    cfg = os.path.join(home, ".ssh", "connections.json")
+    os.makedirs(os.path.dirname(cfg), exist_ok=True)
+
+    # Ports 1..3 on loopback: nothing listens, so every connect is refused the
+    # instant `ssh` tries it, and no test ever reaches a real machine.
+    rows = [
+        {"id": "id-zeta", "alias": "zeta-ci", "host": "127.0.0.1",
+         "user": "runner", "port": 1},
+        {"id": "id-mid", "alias": "mid-db", "host": "127.0.0.1",
+         "user": "postgres", "port": 2},
+        {"id": "id-alpha", "alias": "alpha-web", "host": "127.0.0.1",
+         "user": "deploy", "port": 3},
+    ]
+    with open(cfg, "w") as f:
+        json.dump({"connections": rows}, f, indent=2)
+
+    def listed():
+        """The aliases a frame would draw, top to bottom, off the real glass.
+
+        Read in screen order, row by row — the order *is* the assertion, so a
+        helper that collected the names in its own order would prove nothing.
+        """
+        out = []
+        for row in d.screen.frame_rows():
+            out += [a for a in ("zeta-ci", "mid-db", "alpha-web") if a in row]
+        return out
+
+    def counts():
+        with open(cfg) as f:
+            return json.load(f).get("uses", {})
+
+    def alias_of(key):
+        host, _, user = key.partition("\0")
+        return next(r["alias"] for r in rows if r["user"] == user)
+
+    # ── run 1: nothing has been connected to, so the list is in alias order ──
+    d = Demo(["pick"], bin=SSH_BIN, home=home)
+    d.pump(0.7)
+    d.dump("U1. `sshm pick` over a store nothing has connected to")
+    check("an untouched store lists in alias order",
+          listed() == ["alpha-web", "mid-db", "zeta-ci"], listed())
+    check("no use count exists yet", counts() == {}, counts())
+    d.send(ESC, 0.5)
+
+    # ── run 2: connect to the row that sorts last; it must lead next time ──
+    d = Demo([], bin=SSH_BIN, home=home)
+    d.pump(0.7)
+    d.send(DOWN, 0.15)
+    d.send(DOWN, 0.15)
+    d.dump("U2. the execute frame with zeta-ci — the last row in alias order")
+    check("the selection walked to the alias-last row", "zeta-ci" in listed())
+    d.send(ENTER, 1.2)
+    code = d.exit_code()
+    check("Enter handed the terminal to ssh, which was refused",
+          code not in (None, 0), f"exit {code}")
+    d.dump("U3. after the refused connect")
+    written = counts()
+    check("the connect is counted on the disk",
+          [alias_of(k) for k in written] == ["zeta-ci"], written)
+    check("and counted once", list(written.values()) == [1], written)
+
+    d = Demo(["pick"], bin=SSH_BIN, home=home)
+    d.pump(0.7)
+    d.dump("U4. the next `sshm pick` — zeta-ci leads on one connect")
+    check("one connect outranks the alphabet",
+          listed() == ["zeta-ci", "alpha-web", "mid-db"], listed())
+    d.send(ESC, 0.5)
+
+    # ── run 3: a tie keeps alias order, and a second connect takes the lead ──
+    d = Demo([], bin=SSH_BIN, home=home)
+    d.pump(0.7)
+    d.send(DOWN, 0.15)
+    d.send(DOWN, 0.15)
+    d.dump("U5. connecting to mid-db, which now ties zeta-ci at one each")
+    d.send(ENTER, 1.2)
+    d.exit_code()
+    check("the second connect is counted too",
+          sorted(alias_of(k) for k in counts()) == ["mid-db", "zeta-ci"], counts())
+
+    d = Demo(["pick"], bin=SSH_BIN, home=home)
+    d.pump(0.7)
+    d.dump("U6. a tie at one each — alias order decides it, so mid-db leads")
+    check("a tie keeps alias order",
+          listed() == ["mid-db", "zeta-ci", "alpha-web"], listed())
+    d.send(ESC, 0.5)
+
+    d = Demo([], bin=SSH_BIN, home=home)
+    d.pump(0.7)
+    d.send(DOWN, 0.15)
+    d.dump("U7. connecting to zeta-ci again, to break the tie")
+    d.send(ENTER, 1.2)
+    d.exit_code()
+
+    d = Demo(["pick"], bin=SSH_BIN, home=home)
+    d.pump(0.7)
+    d.dump("U8. zeta-ci at two connects — it leads outright, the rest by alias")
+    check("two connects take the lead outright",
+          listed() == ["zeta-ci", "mid-db", "alpha-web"], listed())
+    d.send(ESC, 0.5)
+    check("no alternate screen on the use-count path", not d.screen.alt_screen)
+
+
 def main():
     which = sys.argv[1] if len(sys.argv) > 1 else "all"
     scenarios = {
@@ -1708,6 +1825,7 @@ def main():
         "manage-error": scenario_manage_error,
         "manage-add": scenario_manage_add,
         "manage-edit": scenario_manage_edit,
+        "usage": scenario_usage,
     }
     if which == "all":
         for fn in scenarios.values():

@@ -1,0 +1,7 @@
+{
+  "connections": [
+    { "id": "id-zeta",  "alias": "zeta-ci",  "host": "127.0.0.1", "user": "runner",   "port": 1 },
+    { "id": "id-mid",   "alias": "mid-db",   "host": "127.0.0.1", "user": "postgres", "port": 2 },
+    { "id": "id-alpha", "alias": "alpha-web", "host": "127.0.0.1", "user": "deploy",   "port": 3 }
+  ]
+}
