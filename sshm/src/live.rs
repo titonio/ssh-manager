@@ -33,7 +33,7 @@
 
 use std::path::PathBuf;
 
-use crate::config::{self, Config, Connection};
+use crate::config::{self, use_key, Config, Connection};
 use crate::connections::{self, ConnectionDraft, Store};
 
 /// The `Store` a frame is handed: sshm's own Connections with the usable
@@ -78,7 +78,23 @@ impl LiveStore {
             Some(path) => config::parse_ssh_config(&path.to_string_lossy()),
             None => Vec::new(),
         };
-        self.merged = config::merge_ssh_config(&self.config.connections, &entries);
+        let mut merged = config::merge_ssh_config(&self.config.connections, &entries);
+        self.order_by_use(&mut merged);
+        self.merged = merged;
+    }
+
+    /// Lead with the targets the user connects to most.
+    ///
+    /// A stable sort over a list the merge already put in alias order, so
+    /// everything else about that order survives: rows with the same count keep
+    /// alias order, and a target nobody has connected to yet keeps its place at
+    /// the foot rather than jumping the queue. `None` sorts below `Some`, which
+    /// is exactly "never used, never counted" below "used at least once".
+    fn order_by_use(&self, merged: &mut [Connection]) {
+        merged.sort_by(|a, b| {
+            let count = |c: &Connection| self.config.uses.get(&use_key(&c.host, &c.user));
+            count(b).cmp(&count(a))
+        });
     }
 }
 
@@ -122,5 +138,17 @@ impl Store for LiveStore {
         let adopted = connections::adopt(&mut self.config, target)?;
         self.refresh();
         Ok(adopted)
+    }
+
+    /// Count the connect and re-merge, so the next frame the user opens leads
+    /// with what they just used.
+    ///
+    /// The count is written through the one implementation `connections.rs`
+    /// owns; the re-merge is what turns it into an order rather than leaving it
+    /// a number nothing reads.
+    fn record_use(&mut self, target: &Connection) -> Result<(), String> {
+        connections::record_use(&mut self.config, target)?;
+        self.refresh();
+        Ok(())
     }
 }

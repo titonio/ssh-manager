@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
 use uuid::Uuid;
@@ -66,6 +67,28 @@ impl Connection {
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct Config {
     pub connections: Vec<Connection>,
+    /// How many times each target has been connected to, so the list can lead
+    /// with the ones the user actually uses.
+    ///
+    /// A side table rather than a field on [`Connection`], and keyed by host
+    /// and user rather than by id: the count belongs to the machine, not to the
+    /// row. Adopting a `Host` stanza mints a fresh id, and a count thrown away
+    /// by the one action that turns a config row into a stored one would be the
+    /// count of the row the user cares least about. Keyed by a pair, so two
+    /// rows for one machine under two users keep their own counts.
+    ///
+    /// `default` and skipped when empty, so a `connections.json` written before
+    /// this existed still loads and still writes back byte-identical until the
+    /// first connect.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub uses: BTreeMap<String, u32>,
+}
+
+/// The key a Connection's use count is filed under: its host and its user, the
+/// same pair the collision rule matches on, joined by a NUL no hostname can
+/// carry — so `host("a", "bc")` and `host("ab", "c")` are one machine each.
+pub fn use_key(host: &str, user: &str) -> String {
+    format!("{host}\0{user}")
 }
 
 impl Config {
@@ -104,6 +127,12 @@ impl Config {
 
     pub fn add_connection(&mut self, connection: Connection) {
         self.connections.push(connection);
+    }
+
+    /// How many times `host` under `user` has been connected to: zero for a
+    /// target nobody has connected to yet.
+    pub fn use_count(&self, host: &str, user: &str) -> u32 {
+        self.uses.get(&use_key(host, user)).copied().unwrap_or(0)
     }
 
     pub fn remove_connection(&mut self, id: &str) {
@@ -328,6 +357,11 @@ fn is_pattern_set(pattern: &str) -> bool {
 ///   foot — the separate section that was rejected. The sort is on the
 ///   lowercased alias and is stable, so a tie keeps stored rows first: the row
 ///   the user made by hand is the one they meet first.
+///
+///   Alias order is the *tiebreak*, not the whole rule: the frame puts the
+///   targets the user connects to most on top, which is a sort over the merged
+///   list and so lives in [`crate::live::LiveStore`] rather than here — this
+///   function is handed the rows, never the use counts.
 ///
 /// A config row's id is `ssh-config:<pattern>` — the token the user would type,
 /// not a uuid: nothing here writes `~/.ssh/config`, so there is no stored record

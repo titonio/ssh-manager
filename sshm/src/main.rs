@@ -360,7 +360,30 @@ fn run_frame_command(
     note: Option<String>,
 ) -> io::Result<()> {
     let outcome = frame_outcome(emit, store, query, note)?;
+    if let Some(target) = used_connection(&emit, &outcome) {
+        // Counted before the terminal is handed over, because `ssh` replaces
+        // this process and nothing after that line runs. A count that will not
+        // persist is dropped rather than reported: the user asked to connect, and
+        // a full disk must not cost them the connection.
+        let _ = store.record_use(target);
+    }
     finish_frame(emit, outcome)
+}
+
+/// The Connection a resolved outcome counts as a use of, and no other.
+///
+/// Enter on the execute emit is the only moment the user has named a target and
+/// asked for it: `pick` only puts an alias on a command line, and `manage` only
+/// opens a form. Pure, so "which of the four answers counts" is an assertion
+/// rather than a reading of the frame above.
+fn used_connection<'a>(
+    emit: &Emit,
+    outcome: &'a inline::InlineOutcome,
+) -> Option<&'a config::Connection> {
+    match (emit, outcome) {
+        (Emit::Execute, inline::InlineOutcome::Picked(conn)) => Some(conn),
+        (Emit::Insert, _) | (Emit::Edit, _) | (Emit::Execute, _) => None,
+    }
 }
 
 /// Open the frame, let the user answer it, and hand back what their last
@@ -1333,6 +1356,35 @@ pub mod tests {
                 exit: 130,
             },
             "a cancel leaves the way a cancelled command leaves"
+        );
+    }
+
+    /// Only a connect is a use: the one answer that hands the terminal to `ssh`.
+    ///
+    /// Every other answer is a weaker signal and must not move the list — an
+    /// alias put on a command line, a form opened, or a frame left with Esc.
+    #[test]
+    fn only_the_execute_emit_counts_a_use() {
+        let picked = inline::InlineOutcome::Picked(web01());
+        assert_eq!(
+            used_connection(&Emit::Execute, &picked).map(|c| c.alias.as_str()),
+            Some("web-01"),
+            "Enter on the execute emit is the connect this counts"
+        );
+        assert_eq!(
+            used_connection(&Emit::Insert, &picked),
+            None,
+            "`sshm pick` only puts an alias on a command line"
+        );
+        assert_eq!(
+            used_connection(&Emit::Edit, &picked),
+            None,
+            "`sshm manage` only opens a form"
+        );
+        assert_eq!(
+            used_connection(&Emit::Execute, &inline::InlineOutcome::Cancelled),
+            None,
+            "leaving the frame is not connecting to anything"
         );
     }
 
