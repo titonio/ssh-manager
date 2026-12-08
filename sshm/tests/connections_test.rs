@@ -654,6 +654,29 @@ fn connection(id: &str, alias: &str) -> sshm::config::Connection {
     }
 }
 
+/// The visual harness accepts a connect and keeps it nowhere.
+///
+/// The harness persists nothing at all, so a count written here would be gone
+/// when it closed and the order it showed could never have come from a real run.
+/// Refusing the call instead would make the harness fail on a keystroke the real
+/// store answers — which is the one thing it must not do.
+#[test]
+#[serial_test::serial]
+fn the_ephemeral_store_counts_a_connect_and_persists_nothing() {
+    let home = TempHome::new();
+    let mut store = Ephemeral::new(vec![connection("id-web-01", "web-01")]);
+    let target = store.all()[0].clone();
+
+    store
+        .record_use(&target)
+        .expect("the harness answers the call the real store answers");
+
+    assert!(
+        !home.path().join(".ssh").exists(),
+        "and not one byte of it reached the disk"
+    );
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Adopt: a Config Host copied into sshm's store
 //
