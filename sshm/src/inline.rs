@@ -1394,6 +1394,17 @@ mod tests {
             self.connections.push(conn.clone());
             Ok(conn)
         }
+
+        /// Recorded like every other ask, and written nowhere: this store keeps
+        /// its rows in a Vec, and a count it cannot re-read would be an order no
+        /// real run could show.
+        fn record_use(&mut self, target: &Connection) -> Result<(), String> {
+            self.asked.push(format!("use {}", target.alias));
+            if let Some(reason) = &self.refuse {
+                return Err(reason.clone());
+            }
+            Ok(())
+        }
     }
 
     /// The events a test drives the frame with, in order. Running out is a

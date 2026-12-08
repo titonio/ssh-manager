@@ -883,6 +883,93 @@ fn aliases(rows: &[Connection]) -> Vec<&str> {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
+// The use count — keyed on the machine, and written only once there is one
+//
+// The count orders the list, so it has to survive the process that earned it and
+// it has to be invisible in a file that has no connects to report. Both halves
+// are asserted on the file, because `connections.json` is the only thing the next
+// `sshm` will read.
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// A connect is counted once per target, on host and user, and the count reaches
+/// the store file.
+///
+/// Keyed on host and user rather than on the row's id because an adopt mints a
+/// new id: the count of the machine has to outlive the row that described it.
+/// Two rows for one machine under two users keep their own counts, which is what
+/// the second half of the pair is for.
+#[test]
+#[serial_test::serial]
+fn a_connect_is_counted_per_target_and_reaches_the_file() {
+    let home = TempHome::new();
+    let mut config = Config::new();
+    let deploy = connections::add(&mut config, &draft("web-01", "10.0.0.1", "deploy", "22"))
+        .expect("the add succeeds");
+    connections::add(&mut config, &draft("db-01", "10.0.0.1", "postgres", "22"))
+        .expect("the add succeeds");
+
+    connections::record_use(&mut config, &deploy).expect("the count is written");
+    connections::record_use(&mut config, &deploy).expect("the count is written");
+
+    assert_eq!(
+        config.use_count("10.0.0.1", "deploy"),
+        2,
+        "two connects to the same target are two"
+    );
+    assert_eq!(
+        config.use_count("10.0.0.1", "postgres"),
+        0,
+        "and the same host under another user is another target"
+    );
+
+    let written = std::fs::read_to_string(home.path().join(".ssh").join("connections.json"))
+        .expect("the store file");
+    assert!(
+        written.contains("\"uses\""),
+        "the count is on the disk, which is all the next process reads: {written}"
+    );
+}
+
+/// The key is a pair, not a concatenation: `a`/`bc` and `ab`/`c` are different
+/// machines and must not share a count.
+#[test]
+#[serial_test::serial]
+fn a_host_and_user_pair_cannot_be_read_as_one_string() {
+    let _home = TempHome::new();
+    let mut config = Config::new();
+    let split = Connection::new("split".into(), "a".into(), "bc".into());
+    let joined = Connection::new("joined".into(), "ab".into(), "c".into());
+
+    connections::record_use(&mut config, &split).expect("the count is written");
+
+    assert_eq!(config.use_count("a", "bc"), 1);
+    assert_eq!(config.use_count("ab", "c"), 0, "the pair was not merged");
+    assert_ne!(joined.host, split.host);
+}
+
+/// A store with no connects writes no `uses` key at all.
+///
+/// The count is skipped while it is empty so a `connections.json` written before
+/// the count existed keeps its shape until the user actually connects to
+/// something — a file sshm rewrote into a new shape on the first save would be a
+/// file the user's own tooling and backups no longer recognise.
+#[test]
+#[serial_test::serial]
+fn a_store_with_no_connects_writes_no_use_count() {
+    let home = TempHome::new();
+    let mut config = Config::new();
+    connections::add(&mut config, &draft("web-01", "10.0.0.1", "deploy", "22"))
+        .expect("the add succeeds");
+
+    let written = std::fs::read_to_string(home.path().join(".ssh").join("connections.json"))
+        .expect("the store file");
+    assert!(
+        !written.contains("uses"),
+        "an untouched count is not written: {written}"
+    );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 // The reserved folder name — `ssh-config` is the frame's word, not the user's
 //
 // A stored row filed under `ssh-config` would draw the same `[ssh-config]`

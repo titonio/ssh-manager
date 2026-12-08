@@ -13,7 +13,7 @@
 //! and the manage paths that will are #36/#37. The seam is exercised by
 //! `tests/connections_test.rs` until they land.
 
-use crate::config::{Config, Connection, Source};
+use crate::config::{use_key, Config, Connection, Source};
 
 /// The field values a Connection is built from while the user adds or edits one.
 ///
@@ -207,6 +207,26 @@ fn nothing_to_adopt() -> String {
     "adopt refused: sshm's store holds no ssh-config rows".to_string()
 }
 
+/// Count one connect to `target`, and persist the set.
+///
+/// The only implementation of "the user just connected to this", keyed the way
+/// [`Config::uses`] is keyed: on host and user, so the count survives an adopt
+/// minting a new id and is shared by two rows that reach the same machine.
+/// The count is never the point of the call — a failure to write it must not
+/// cost the user their connection — so the write is the last thing it does.
+///
+/// Deleting a Connection leaves its count behind on purpose: the row is gone,
+/// the machine is not, and a count re-found by re-adding the target is what
+/// the user expects from a list ordered by use.
+pub fn record_use(config: &mut Config, target: &Connection) -> Result<(), String> {
+    let count = config
+        .uses
+        .entry(use_key(&target.host, &target.user))
+        .or_insert(0);
+    *count += 1;
+    config.save()
+}
+
 /// The live set of Connections a frame lists, and the seam a manage action
 /// persists through (#36).
 ///
@@ -267,6 +287,15 @@ pub trait Store {
     /// it would be duplicating a row the user owns and hiding the copy behind
     /// it under the collision rule.
     fn adopt(&mut self, target: &Connection) -> Result<Connection, String>;
+
+    /// Count one connect to `target`, and persist it where this store persists.
+    ///
+    /// The last half of the frame's job: Enter on a row is the only moment the
+    /// user has said which target matters, and the list is ordered by that
+    /// answer. Nothing here touches the frame or the process — the count is a
+    /// fact the store keeps, and re-reading the list is what turns it into an
+    /// order.
+    fn record_use(&mut self, target: &Connection) -> Result<(), String>;
 }
 
 impl Store for Config {
@@ -294,6 +323,10 @@ impl Store for Config {
     /// sshm's own, so there is nothing in it to copy in.
     fn adopt(&mut self, _target: &Connection) -> Result<Connection, String> {
         Err(nothing_to_adopt())
+    }
+
+    fn record_use(&mut self, target: &Connection) -> Result<(), String> {
+        record_use(self, target)
     }
 }
 
@@ -376,5 +409,13 @@ impl Store for Ephemeral {
         // would be demoing a write that cannot happen.
         let draft = adopted_draft(target)?;
         self.add(&draft)
+    }
+
+    /// Accepted and kept nowhere: this store persists nothing at all, and a
+    /// count written here would be gone when the harness closed — a demo of an
+    /// order no real run would ever show. Refusing instead would make the
+    /// harness fail on a call the real store answers.
+    fn record_use(&mut self, _target: &Connection) -> Result<(), String> {
+        Ok(())
     }
 }

@@ -487,6 +487,7 @@ fn a_store_with_nothing_to_read_is_the_stored_rows_in_alias_order() {
             stored("zulu", "10.0.0.8", "ops"),
             stored("alpha", "10.0.0.7", "ops"),
         ],
+        ..Config::default()
     };
 
     let unresolved = LiveStore::new(config.clone(), None);
@@ -549,6 +550,110 @@ fn a_mutation_shows_up_in_the_list_and_on_the_disk() {
     assert!(
         home.stored_aliases().is_empty(),
         "and the delete was persisted"
+    );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// LiveStore — the order the list is drawn in
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// The target connected to most leads the list, and a tie keeps alias order.
+///
+/// Alias order is the tiebreak under the count, never the rule: one connect has
+/// to outrank the alphabet, and two rows neither has been connected to must not
+/// jump each other. The counts are read back through the merged list rather than
+/// through the store's own map, because the merged list is the only thing a
+/// frame ever sees.
+#[test]
+#[serial]
+fn the_target_connected_to_most_leads_the_list() {
+    let _home = TempHome::new();
+    let config = Config {
+        connections: vec![
+            stored("alpha", "10.0.0.1", "ops"),
+            stored("zulu", "10.0.0.9", "ops"),
+        ],
+        ..Config::default()
+    };
+    let mut store = LiveStore::new(config, None);
+    assert_eq!(aliases(store.all()), vec!["alpha", "zulu"]);
+
+    let zulu = store.all()[1].clone();
+    store.record_use(&zulu).expect("the count is written");
+    assert_eq!(
+        aliases(store.all()),
+        vec!["zulu", "alpha"],
+        "one connect outranks the alphabet"
+    );
+
+    let alpha = store.all()[1].clone();
+    store.record_use(&alpha).expect("the count is written");
+    assert_eq!(
+        aliases(store.all()),
+        vec!["alpha", "zulu"],
+        "a tie keeps the alias order the merge already settled on"
+    );
+}
+
+/// A `Host` stanza counts like a stored row does.
+///
+/// The count is filed on host and user, not on the row's id, and a config row's
+/// id is a pattern that changes whenever the user renames the stanza — so the
+/// stanza the user connects to twice has to lead the list on the strength of it
+/// even though sshm stores nothing about it.
+#[test]
+#[serial]
+fn a_config_row_counts_like_a_stored_row() {
+    let home = TempHome::new();
+    home.write_ssh_config("Host web-01\n  HostName 10.0.0.1\n  User deploy\n");
+    let mut store = LiveStore::new(Config::load(), config::ssh_config_path());
+    store
+        .add(&draft("alpha", "10.0.0.2", "ops"))
+        .expect("the add succeeds");
+    assert_eq!(aliases(store.all()), vec!["alpha", "web-01"]);
+
+    let web01 = store.all()[1].clone();
+    store.record_use(&web01).expect("the count is written");
+    assert_eq!(
+        aliases(store.all()),
+        vec!["web-01", "alpha"],
+        "a stanza the user connects to leads the list too"
+    );
+}
+
+/// The count is on the disk, and a store built the next time over leads with it.
+///
+/// The frame is a short-lived process: the only way today's connect can order
+/// tomorrow's list is through `connections.json`. This is that whole round trip,
+/// and the file is read back rather than the in-memory map, so a count that never
+/// reached the disk fails here.
+#[test]
+#[serial]
+fn a_connect_is_counted_on_the_disk() {
+    let _home = TempHome::new();
+    let mut store = LiveStore::new(Config::load(), config::ssh_config_path());
+    store
+        .add(&draft("alpha", "10.0.0.1", "ops"))
+        .expect("the add succeeds");
+    store
+        .add(&draft("zulu", "10.0.0.9", "ops"))
+        .expect("the add succeeds");
+
+    let target = store.all()[0].clone();
+    for _ in 0..3 {
+        store.record_use(&target).expect("the count is written");
+    }
+    assert_eq!(
+        Config::load().use_count("10.0.0.1", "ops"),
+        3,
+        "the file holds the count, not just the store's memory of it"
+    );
+
+    let reopened = LiveStore::new(Config::load(), config::ssh_config_path());
+    assert_eq!(
+        aliases(reopened.all()),
+        vec!["alpha", "zulu"],
+        "and the next process opens on the target the user actually uses"
     );
 }
 
