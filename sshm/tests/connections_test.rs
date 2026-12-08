@@ -969,6 +969,30 @@ fn a_store_with_no_connects_writes_no_use_count() {
     );
 }
 
+/// The persisted store counts a connect through the seam, like every other store.
+///
+/// [`record_use`] on its own is proved above; this is the seam half — the store a
+/// caller holds is what answers the call, and a seam method that quietly did
+/// nothing would leave the list in the order it has always been in while every
+/// other test still passed.
+#[test]
+#[serial_test::serial]
+fn the_stored_store_counts_a_connect_through_the_seam() {
+    let _home = TempHome::new();
+    let mut config = Config::new();
+    let target = connections::add(&mut config, &draft("web-01", "10.0.0.4", "deploy", "22"))
+        .expect("the add succeeds");
+
+    let store: &mut dyn Store = &mut config;
+    store.record_use(&target).expect("the count is written");
+
+    assert_eq!(
+        Config::load().use_count("10.0.0.4", "deploy"),
+        1,
+        "and the seam reached the file the next process reads"
+    );
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // The reserved folder name — `ssh-config` is the frame's word, not the user's
 //
