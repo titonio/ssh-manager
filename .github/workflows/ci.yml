@@ -242,48 +242,23 @@ jobs:
     - name: Install cargo-audit
       uses: taiki-e/install-action@cargo-audit
 
-    # The advisories ignored below are all in *transitive* dependencies of
-    # `self-github-update-enhanced` (the only published self-update crate
-    # available for this target). We cannot upgrade them directly:
+    # No ignores. Every one of the ten this job used to carry was a
+    # transitive dependency of `self-github-update-enhanced` 0.39.2, and that
+    # crate is gone: it had not released since 2024-06-18 and its declared
+    # repository answers 404, so nothing was ever going to fix `zip ^0.6` or
+    # `curve25519-dalek` 4 underneath it.
     #
-    #   - quick-xml 0.3.1 (RUSTSEC-2026-0194, RUSTSEC-2026-0195): pinned by
-    #     self-github-update-enhanced 0.39.2; quick-xml 0.41+ is API-
-    #     incompatible. Exposure limited to parsing GitHub release metadata.
-    #   - number_prefix 0.4.0 (RUSTSEC-2025-0119): unmaintained, pulled by
-    #     `indicatif` <- self-github-update-enhanced. No fixed version exists.
-    #   - zip 0.6.6 (RUSTSEC-2026-0367, -0368, -0369, -0429, -0545, -0548):
-    #     every fix is in zip 9.x and the crate requires `^0.6`. Measured, not
-    #     assumed: `cargo update -p zip --precise 9.0.5` answers "candidate
-    #     versions found which didn't match: 9.0.5 … required by package
-    #     self-github-update-enhanced v0.39.2". The feature cannot be dropped
-    #     either — the Windows release asset is a .zip, so `archive-zip` is
-    #     what `sshm update` needs there.
-    #   - curve25519-dalek 4.1.3 (RUSTSEC-2026-0620): the fix is 5.1.0, and
-    #     `ed25519-dalek ^2.0.0` <- `zipsign-api ^0.1` <- the same crate hold
-    #     it at 4.x. Same measured refusal.
+    # `self_update` 1.3 requires `zip ^9` and `zipsign-api ^0.3`, and drops
+    # `quick-xml` and `number_prefix` from the graph outright. Measured: this
+    # step runs with no `--ignore` at all and passes.
     #
-    # What the zip ones are worth here: sshm extracts one named binary out of
-    # an asset it fetched over TLS from the GitHub API, and only on
-    # `sshm update`. Every advisory is about `extract` following a symlink, a
-    # SUID bit or a hostile declared size — reachable only if the release
-    # itself is hostile.
-    #
-    # Remove these ignores once self-github-update-enhanced releases a version
-    # that bumps quick-xml/indicatif/zip/zipsign-api.
+    # If an ignore ever comes back, write down the version requirement that
+    # blocks the fix and the command that proves it — `cargo update -p <crate>
+    # --precise <fixed>` answering "didn't match" is that proof. An ignore
+    # with no measurement behind it is how ten of them accumulated.
     - name: Security audit
       working-directory: sshm
-      run: |
-        cargo audit \
-          --ignore RUSTSEC-2026-0195 \
-          --ignore RUSTSEC-2026-0194 \
-          --ignore RUSTSEC-2025-0119 \
-          --ignore RUSTSEC-2026-0367 \
-          --ignore RUSTSEC-2026-0368 \
-          --ignore RUSTSEC-2026-0369 \
-          --ignore RUSTSEC-2026-0429 \
-          --ignore RUSTSEC-2026-0545 \
-          --ignore RUSTSEC-2026-0548 \
-          --ignore RUSTSEC-2026-0620
+      run: cargo audit
 
   # Both musl targets, because Termux reports `Linux`/`aarch64` and an
   # installer that answers every Linux with the x86_64 triple ships an
