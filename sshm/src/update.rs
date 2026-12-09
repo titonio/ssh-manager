@@ -1,5 +1,5 @@
-use self_github_update_enhanced::backends::github::Update;
-use self_github_update_enhanced::Status;
+use self_update::backends::github::Update;
+use self_update::VersionStatus;
 use std::fs;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -77,9 +77,7 @@ fn api_base_url() -> Option<String> {
     std::env::var("SSHM_GITHUB_API_URL").ok()
 }
 
-fn update_config(
-    current_version: &str,
-) -> Result<Box<dyn self_github_update_enhanced::update::ReleaseUpdate>, String> {
+fn update_config(current_version: &str) -> Result<Update, String> {
     let asset_name = get_platform_asset_name()?;
 
     let mut builder = Update::configure();
@@ -94,7 +92,7 @@ fn update_config(
         .show_output(false)
         .show_download_progress(true);
     if let Some(base) = api_base_url() {
-        builder.with_url(&base);
+        builder.api_base_url(&base);
     }
     builder
         .build()
@@ -240,7 +238,7 @@ fn preflight() -> Result<(), ApplyResult> {
 /// The only lines in this module that touch the network or write a binary,
 /// which is why they are kept apart from the two functions that decide
 /// *whether* to and the one that says what came back.
-fn build_update(current_version: &str) -> Result<Status, String> {
+fn build_update(current_version: &str) -> Result<VersionStatus, String> {
     let update = update_config(current_version)?;
     update.update().map_err(|e| e.to_string())
 }
@@ -249,13 +247,19 @@ fn build_update(current_version: &str) -> Result<Status, String> {
 ///
 /// `Applied` needs the version it came *from*, which only the caller knows:
 /// the library reports where it got to, not where it started.
-fn report(answer: Result<Status, String>, current_version: String) -> ApplyResult {
+fn report(answer: Result<VersionStatus, String>, current_version: String) -> ApplyResult {
     match answer {
-        Ok(Status::UpToDate(version)) => ApplyResult::UpToDate { version },
-        Ok(Status::Updated(version)) => ApplyResult::Applied {
+        Ok(VersionStatus::UpToDate(version)) => ApplyResult::UpToDate { version },
+        Ok(VersionStatus::Updated(version)) => ApplyResult::Applied {
             from: current_version,
             to: version,
         },
+        // `VersionStatus` is `#[non_exhaustive]`, so a future release of the
+        // library can add a variant. Refuse it rather than guess: an answer
+        // sshm does not understand is not an update it may claim to have applied.
+        Ok(other) => ApplyResult::Error(format!(
+            "the update library returned an unrecognised status: {other:?}"
+        )),
         Err(e) => ApplyResult::Error(e),
     }
 }
@@ -448,10 +452,11 @@ fn check_latest_version(current_version: &str) -> UpdateResult {
 /// are different commands (#46).
 fn latest_release(current_version: &str) -> Result<String, String> {
     let update = update_config(current_version)?;
-    update
-        .get_latest_release()
-        .map(|release| release.version)
-        .map_err(|e| e.to_string())
+    let releases = update.get_latest_release().map_err(|e| e.to_string())?;
+    releases
+        .latest()
+        .map(|release| release.version().to_string())
+        .ok_or_else(|| "GitHub reported no releases for this repository".to_string())
 }
 
 /// Fold the answer into the cache and into the result the surface prints.
@@ -1179,14 +1184,14 @@ mod tests {
     #[test]
     fn apply_update_reports_the_librarys_three_answers_in_words() {
         assert_eq!(
-            report(Ok(Status::UpToDate("0.2.0".into())), "0.1.13".into()),
+            report(Ok(VersionStatus::UpToDate("0.2.0".into())), "0.1.13".into()),
             ApplyResult::UpToDate {
                 version: "0.2.0".into()
             },
             "already newest is a success that wrote nothing"
         );
         assert_eq!(
-            report(Ok(Status::Updated("0.2.0".into())), "0.1.13".into()),
+            report(Ok(VersionStatus::Updated("0.2.0".into())), "0.1.13".into()),
             ApplyResult::Applied {
                 from: "0.1.13".into(),
                 to: "0.2.0".into()

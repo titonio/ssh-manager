@@ -15,14 +15,40 @@ fuzzy-matcher = "0.3"
 unicode-width = "0.2"
 uuid = { version = "1.0", features = ["v4"] }
 # The whole of Apply Update (#46): release selection, download, extraction and
-# the in-place swap. `archive-tar` alone is not enough — our release assets are
-# `.tar.gz`, and without `compression-flate2` the crate hands the gzip stream to
-# the tar reader undecoded, so every update would fail at extraction.
+# the in-place swap.
 #
-# There is deliberately no `reqwest` here any more. The crate pulls its own with
-# `default-features = false, features = ["rustls-tls"]`, so the TLS stack is
-# enforced by the crate rather than by a feature we might forget to keep.
-self-github-update-enhanced = { version = "0.39", features = ["archive-tar", "archive-zip", "compression-flate2"] }
+# Replaces `self-github-update-enhanced` 0.39.2, which has not released since
+# 2024-06-18 and whose declared repository now answers 404 — so the seven
+# advisories its transitive tree holds (`zip ^0.6`, `curve25519-dalek` 4 via
+# `zipsign-api ^0.1`, `quick-xml ^0.3`, `number_prefix`) had no path to a fix.
+# `self_update` 1.3 requires `zip ^9`, `zipsign-api ^0.3` and `quick-xml ^0.42`,
+# which is past every one of those roots. See
+# `docs/research/self-update-crate-survey.md`.
+#
+# The feature list is spelled out rather than left to defaults, because two of
+# these are load-bearing and neither is obvious:
+#
+#   - `archive-zip` + `compression-zip-deflate`: the Windows release asset is a
+#     `.zip`, so without them Apply Update breaks on exactly one platform.
+#   - `archive-tar` + `compression-tar-gz`: our other assets are `.tar.gz`, and
+#     tar alone hands the gzip stream to the tar reader undecoded.
+#
+# `signatures` stays off, as it always has: ADR-0002 records that sshm ships no
+# code-signing step, so there is nothing to verify against.
+self_update = {
+    version = "1.3",
+    default-features = false,
+    features = [
+        "github",
+        "reqwest",
+        "rustls",
+        "progress-bar",
+        "archive-tar",
+        "compression-tar-gz",
+        "archive-zip",
+        "compression-zip-deflate",
+    ],
+}
 clap = { version = "4.5", features = ["derive"] }
 clap_complete = "4.5"
 
