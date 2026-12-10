@@ -12,5 +12,5 @@ expression: pty.screen_document()
 │   · Folder <optional>
 │   ──────────────────────────────────
 │   ▶ Add connection
-│   Esc back · Enter next · ↑↓ move · Ctrl+C quit
+│   Esc back · Enter next · ↑↓ rows · ←→ text · Ctrl+C quit
 └
