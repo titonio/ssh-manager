@@ -256,6 +256,15 @@ fn edit_seeded() -> ManageState {
     drive(ManageState::new(), &[ctrl('e')], Some(&target))
 }
 
+/// The seeded map after `←` has moved the caret into the middle of the alias:
+/// the picture the text arrows exist to make possible.
+fn edit_caret_mid_alias() -> ManageState {
+    let target = prod_server();
+    let mut keys = vec![ctrl('e')];
+    keys.extend(times(3, key(KeyCode::Left)));
+    drive(ManageState::new(), &keys, Some(&target))
+}
+
 /// The seeded map with two fields changed and the cursor on the `▶` row — the
 /// reviewable save: two `●` rows above a lit button.
 fn edit_changed() -> ManageState {
@@ -1445,16 +1454,18 @@ fn dump_frames_for_review() {
     };
 
     // The form map, at both widths and both colour modes, driven from the
-    // keys. These six are the whole grammar the map has: the blank form, a
+    // keys. These seven are the whole grammar the map has: the blank form, a
     // half-written one, the lit button, a refusal that ate the rule row, the
-    // seeded edit, and a save with two `●` rows on the review.
-    let maps: [(&str, ManageState); 6] = [
+    // seeded edit, a save with two `●` rows on the review, and the seeded
+    // edit with the caret moved back into the alias.
+    let maps: [(&str, ManageState); 7] = [
         ("add-empty", add_blank()),
         ("add-mid", add_mid()),
         ("add-ready", add_ready_on_submit()),
         ("add-error", add_refused_empty()),
         ("edit-seeded", edit_seeded()),
         ("edit-changed", edit_changed()),
+        ("edit-caret", edit_caret_mid_alias()),
     ];
     for (name, state) in &maps {
         let flow = FrameFlow::from(state);

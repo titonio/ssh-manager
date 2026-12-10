@@ -1185,6 +1185,215 @@ fn backspace_at_an_add_step_edits_the_field_not_the_filter() {
     );
 }
 
+/// The caret is where `←`/`→` say it is, and typing lands there.
+///
+/// Before this, every keystroke appended and Backspace removed the last
+/// character: correcting the middle of a filled alias meant deleting the
+/// tail and typing it again.
+#[test]
+fn left_and_right_move_the_caret_inside_a_filled_field() {
+    let typed = type_str(&add_at(FormCursor::Field(FormField::Alias)), "abcdef");
+    assert_eq!(
+        form(&typed).caret,
+        6,
+        "setup: typing leaves the caret at the end"
+    );
+
+    let left = step(&typed, key(KeyCode::Left), Some(&web01()));
+    assert_eq!(form(&left.state).caret, 5, "one `←` moves one character");
+    assert_eq!(
+        form(&left.state).draft.alias,
+        "abcdef",
+        "moving the caret is not editing"
+    );
+
+    let left = step(&left.state, key(KeyCode::Left), Some(&web01()));
+    let left = step(&left.state, key(KeyCode::Left), Some(&web01()));
+    assert_eq!(form(&left.state).caret, 3, "three `←` from the end");
+
+    let mid = step(&left.state, plain('X'), Some(&web01()));
+    assert_eq!(
+        form(&mid.state).draft.alias,
+        "abcXdef",
+        "typing inserts at the caret, not at the end"
+    );
+    assert_eq!(
+        form(&mid.state).caret,
+        4,
+        "and leaves the caret after the character just typed"
+    );
+
+    let right = step(&mid.state, key(KeyCode::Right), Some(&web01()));
+    assert_eq!(form(&right.state).caret, 5, "`→` moves one character right");
+    assert_eq!(
+        form(&right.state).draft.alias,
+        "abcXdef",
+        "and does not edit either"
+    );
+
+    let again = step(&right.state, plain('Y'), Some(&web01()));
+    assert_eq!(
+        form(&again.state).draft.alias,
+        "abcXdYef",
+        "a second insertion lands at the new caret"
+    );
+}
+
+/// Backspace deletes the character the caret just moved past.
+#[test]
+fn backspace_deletes_before_the_caret_not_the_end() {
+    let typed = type_str(&add_at(FormCursor::Field(FormField::Alias)), "abcdef");
+    let left = step(&typed, key(KeyCode::Left), Some(&web01()));
+    let left = step(&left.state, key(KeyCode::Left), Some(&web01()));
+    assert_eq!(
+        form(&left.state).caret,
+        4,
+        "setup: caret between `d` and `e`"
+    );
+
+    let deleted = step(&left.state, key(KeyCode::Backspace), Some(&web01()));
+
+    assert_eq!(
+        form(&deleted.state).draft.alias,
+        "abcef",
+        "the character before the caret comes off"
+    );
+    assert_eq!(
+        form(&deleted.state).caret,
+        3,
+        "and the caret follows the text it removed"
+    );
+
+    let at_start = backspace_n(
+        &goto(&deleted.state, FormCursor::Field(FormField::Alias)),
+        form(&deleted.state).caret,
+    );
+    assert_eq!(form(&at_start).caret, 0, "setup: caret at the start");
+    let before = form(&at_start).draft.alias.clone();
+    let no_op = step(&at_start, key(KeyCode::Backspace), Some(&web01()));
+    assert_eq!(
+        form(&no_op.state).draft.alias,
+        before,
+        "Backspace at the start removes nothing"
+    );
+    assert_eq!(form(&no_op.state).caret, 0);
+}
+
+/// The arrows stop at the ends instead of wrapping or eating the next row.
+///
+/// The bound is in characters, so a value holding a character wider than
+/// ASCII cannot be split through a multi-byte boundary.
+#[test]
+fn the_caret_stops_at_both_ends_and_counts_characters() {
+    let blank = add_at(FormCursor::Field(FormField::Alias));
+    assert_eq!(
+        form(&blank).caret,
+        0,
+        "a blank row opens with the caret at 0"
+    );
+
+    let left = step(&blank, key(KeyCode::Left), Some(&web01()));
+    assert_eq!(form(&left.state).caret, 0, "`←` at the start stays put");
+
+    let typed = type_str(&left.state, "é日");
+    assert_eq!(
+        form(&typed).caret,
+        2,
+        "one step per character, not per byte"
+    );
+
+    let left = step(&typed, key(KeyCode::Left), Some(&web01()));
+    assert_eq!(form(&left.state).caret, 1);
+
+    let split = step(&left.state, plain('x'), Some(&web01()));
+    assert_eq!(
+        form(&split.state).draft.alias,
+        "éx日",
+        "a multi-byte value survives an insertion in the middle"
+    );
+    assert_eq!(form(&split.state).caret, 2);
+
+    let back = step(&split.state, key(KeyCode::Left), Some(&web01()));
+    let start = step(&back.state, key(KeyCode::Left), Some(&web01()));
+    let past_start = step(&start.state, key(KeyCode::Left), Some(&web01()));
+    assert_eq!(
+        form(&past_start.state).caret,
+        0,
+        "`←` at the start must not wrap"
+    );
+
+    let one = step(&past_start.state, key(KeyCode::Right), Some(&web01()));
+    let two = step(&one.state, key(KeyCode::Right), Some(&web01()));
+    let three = step(&two.state, key(KeyCode::Right), Some(&web01()));
+    let past_end = step(&three.state, key(KeyCode::Right), Some(&web01()));
+    assert_eq!(
+        form(&past_end.state).caret,
+        3,
+        "`→` at the end stops at the value's length"
+    );
+    assert_eq!(
+        form(&past_end.state).draft.alias,
+        "éx日",
+        "the text arrows change the caret, never the value"
+    );
+}
+
+/// Entering a row puts the caret after the value already in it.
+#[test]
+fn moving_rows_puts_the_caret_at_the_end_of_the_new_field() {
+    let open = edit_state(&web01());
+    assert_eq!(
+        form(&open).caret,
+        "web-01".chars().count(),
+        "the edit map opens with the caret after the seeded alias"
+    );
+
+    let left = step(&open, key(KeyCode::Left), Some(&web01()));
+    assert_eq!(form(&left.state).caret, 5);
+
+    let down = step(&left.state, key(KeyCode::Down), Some(&web01()));
+    assert_eq!(
+        cursor_of(&down.state),
+        FormCursor::Field(FormField::Host),
+        "setup: `↓` reaches Host"
+    );
+    assert_eq!(
+        form(&down.state).caret,
+        "10.0.0.4".chars().count(),
+        "the new row's caret is after its value, not the old row's offset"
+    );
+
+    let up = step(&down.state, key(KeyCode::Up), Some(&web01()));
+    assert_eq!(cursor_of(&up.state), FormCursor::Field(FormField::Alias));
+    assert_eq!(
+        form(&up.state).caret,
+        "web-01".chars().count(),
+        "coming back enters the row at its end, not where the caret last was"
+    );
+}
+
+/// The submit row is not a text field, so the text arrows change nothing.
+#[test]
+fn left_and_right_are_no_ops_on_the_submit_row() {
+    let at_submit = goto(&filled_add(), FormCursor::Submit);
+
+    let left = step(&at_submit, key(KeyCode::Left), Some(&web01()));
+    let right = step(&at_submit, key(KeyCode::Right), Some(&web01()));
+
+    assert_eq!(
+        left.state, at_submit,
+        "`←` on the ▶ row must leave the form exactly as it was"
+    );
+    assert_eq!(
+        right.state, at_submit,
+        "`→` on the ▶ row must leave the form exactly as it was"
+    );
+    assert!(
+        left.effects.is_empty() && right.effects.is_empty(),
+        "text arrows never write"
+    );
+}
+
 #[test]
 fn the_chord_letters_still_type_at_an_add_step() {
     // `a`, `e` and `x` are filter text in the list and they are field
