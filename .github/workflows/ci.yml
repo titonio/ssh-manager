@@ -104,20 +104,16 @@ jobs:
   # decodes or whether the terminal is handed back — both of which are the
   # app's contract with the user.
   #
-  # Plain `ubuntu-24.04`, with no `container:` on purpose. A container job has
+  # Plain `ubuntu-latest`, with no `container:` on purpose. A container job has
   # no controlling terminal of its own and no guarantee of `/dev/ptmx`, and a PTY
   # test that cannot open a pty does not fail loudly — it fails confusingly, or
   # not at all. The runner image has pty devices; a container inherits whatever
   # the job happened to mount.
   #
-  # Pinned to the LTS image rather than `ubuntu-latest`: the 26.04 image the
-  # `latest` label moved to no longer offers `zsh` from its apt sources, and the
-  # suite drives a real zsh.
-  #
   # Worth marking as a required status check on master, like `installer`.
   e2e:
     needs: check
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     # The suite itself is a handful of seconds; the bound is for a cold
     # dependency build of the crate and its harness. Roughly twice what a warm
     # run costs, because a job killed by the runner timeout reports nothing.
@@ -148,6 +144,16 @@ jobs:
     # and it found it in four seconds rather than as a shell test timing out
     # three minutes later, which is the whole point of asserting the shells are
     # there instead of letting a missing one turn into a skip or a mystery.
+    #
+    # zsh lives in the `universe` pocket, which the 26.04 runner image does not
+    # enable by default, so the pocket is added before the install. On images
+    # that already have it, `add-apt-repository` is a no-op.
+    - name: Enable the universe pocket (where zsh lives)
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends software-properties-common
+        sudo add-apt-repository -y universe
+
     - name: Install the shells the suite drives
       run: sudo apt-get update && sudo apt-get install -y --no-install-recommends zsh
 
@@ -281,11 +287,7 @@ jobs:
   build-linux:
     if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
     needs: [test, coverage, security]
-    # Pinned to the LTS image rather than `ubuntu-latest`: the 26.04 image the
-    # `latest` label moved to no longer offers `qemu-user-static` from its apt
-    # sources, and the aarch64 leg needs it to prove the binary runs. The
-    # cross-build recipe was verified on this image.
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     strategy:
       matrix:
         include:
@@ -322,6 +324,15 @@ jobs:
         toolchain: stable
         target: ${{ matrix.target }}
         override: true
+
+    # `musl-tools` and `qemu-user-static` both live in the `universe` pocket,
+    # which the 26.04 runner image does not enable by default. Add it before
+    # either leg installs anything.
+    - name: Enable the universe pocket
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends software-properties-common
+        sudo add-apt-repository -y universe
 
     - name: Install musl tools
       if: matrix.target == 'x86_64-unknown-linux-musl'
