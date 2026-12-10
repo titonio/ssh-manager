@@ -104,16 +104,20 @@ jobs:
   # decodes or whether the terminal is handed back — both of which are the
   # app's contract with the user.
   #
-  # Plain `ubuntu-latest`, with no `container:` on purpose. A container job has
+  # Plain `ubuntu-24.04`, with no `container:` on purpose. A container job has
   # no controlling terminal of its own and no guarantee of `/dev/ptmx`, and a PTY
   # test that cannot open a pty does not fail loudly — it fails confusingly, or
   # not at all. The runner image has pty devices; a container inherits whatever
   # the job happened to mount.
   #
+  # Pinned to the LTS image rather than `ubuntu-latest`: the 26.04 image the
+  # `latest` label moved to no longer offers `zsh` from its apt sources, and the
+  # suite drives a real zsh.
+  #
   # Worth marking as a required status check on master, like `installer`.
   e2e:
     needs: check
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     # The suite itself is a handful of seconds; the bound is for a cold
     # dependency build of the crate and its harness. Roughly twice what a warm
     # run costs, because a job killed by the runner timeout reports nothing.
@@ -277,7 +281,11 @@ jobs:
   build-linux:
     if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
     needs: [test, coverage, security]
-    runs-on: ubuntu-latest
+    # Pinned to the LTS image rather than `ubuntu-latest`: the 26.04 image the
+    # `latest` label moved to no longer offers `qemu-user-static` from its apt
+    # sources, and the aarch64 leg needs it to prove the binary runs. The
+    # cross-build recipe was verified on this image.
+    runs-on: ubuntu-24.04
     strategy:
       matrix:
         include:
