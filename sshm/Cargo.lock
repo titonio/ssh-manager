@@ -2713,7 +2713,7 @@ dependencies = [
 
 [[package]]
 name = "sshm"
-version = "0.1.15"
+version = "0.1.16"
 dependencies = [
  "clap",
  "clap_complete",
