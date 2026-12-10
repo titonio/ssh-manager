@@ -303,7 +303,9 @@ jobs:
           - target: aarch64-unknown-linux-musl
             build: cargo zigbuild
             strip: aarch64-linux-gnu-strip
-            run: qemu-aarch64-static
+            # Ubuntu 26.04 dropped `qemu-user-static`; the static binaries now
+            # ship in `qemu-user` without the `-static` suffix.
+            run: qemu-aarch64
             # Zig links aarch64 musl as a non-PIE static ELF by default, and
             # Android's kernel refuses to exec a non-PIE binary. Without
             # these flags the installer downloads the asset, verifies its
@@ -325,9 +327,9 @@ jobs:
         target: ${{ matrix.target }}
         override: true
 
-    # `musl-tools` and `qemu-user-static` both live in the `universe` pocket,
-    # which the 26.04 runner image does not enable by default. Add it before
-    # either leg installs anything.
+    # `musl-tools` and `qemu-user` both live in the `universe` pocket, which
+    # the 26.04 runner image does not enable by default. Add it before either
+    # leg installs anything.
     - name: Enable the universe pocket
       run: |
         sudo apt-get update
@@ -342,7 +344,9 @@ jobs:
       if: matrix.target == 'aarch64-unknown-linux-musl'
       run: |
         sudo apt-get update
-        sudo apt-get install -y qemu-user-static binutils-aarch64-linux-gnu
+        # Ubuntu 26.04 dropped `qemu-user-static`; the static binaries now ship
+        # in `qemu-user` without the `-static` suffix.
+        sudo apt-get install -y qemu-user binutils-aarch64-linux-gnu
         # Zig is pinned, not tracked: the snap ships only a drifting beta
         # channel, and a release-critical cross C compiler must not move
         # underneath the recipe verified against it. 0.16.0 is what the
