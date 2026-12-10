@@ -1514,18 +1514,12 @@ fn form_step(state: &ManageState, key: KeyEvent, map: &FormMap) -> Step {
         return Step::exit(state.clone(), InlineOutcome::Cancelled);
     }
 
+    if let Some(step) = arrow_step(state, map, key.code) {
+        return step;
+    }
+
     match key.code {
         KeyCode::Enter => enter_form_step(state, map),
-        KeyCode::Down => moved(state, map, map.cursor.down()),
-        KeyCode::Up => moved(state, map, map.cursor.up()),
-        KeyCode::Left => Step::state_only(ManageState {
-            phase: Phase::Form(Box::new(map.clone().caret_left())),
-            ..state.clone()
-        }),
-        KeyCode::Right => Step::state_only(ManageState {
-            phase: Phase::Form(Box::new(map.clone().caret_right())),
-            ..state.clone()
-        }),
         KeyCode::Tab => moved(state, map, map.cursor.next()),
         KeyCode::BackTab => moved(state, map, map.cursor.prev()),
         KeyCode::Esc => esc_form_step(state, map),
@@ -1538,6 +1532,28 @@ fn form_step(state: &ManageState, key: KeyEvent, map: &FormMap) -> Step {
             ..state.clone()
         }),
         _ => Step::state_only(state.clone()),
+    }
+}
+
+/// The four arrow keys, answered together.
+///
+/// Up and Down move rows; Left and Right move the caret through the focused
+/// value. They live here rather than in [`form_step`]'s match so that function
+/// stays one arm per kind of key: it is already the busiest decision in the
+/// module, and four direction arms pushed it past the CRAP gate's threshold.
+fn arrow_step(state: &ManageState, map: &FormMap, code: KeyCode) -> Option<Step> {
+    match code {
+        KeyCode::Down => Some(moved(state, map, map.cursor.down())),
+        KeyCode::Up => Some(moved(state, map, map.cursor.up())),
+        KeyCode::Left => Some(Step::state_only(ManageState {
+            phase: Phase::Form(Box::new(map.clone().caret_left())),
+            ..state.clone()
+        })),
+        KeyCode::Right => Some(Step::state_only(ManageState {
+            phase: Phase::Form(Box::new(map.clone().caret_right())),
+            ..state.clone()
+        })),
+        _ => None,
     }
 }
 
