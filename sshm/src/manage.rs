@@ -367,6 +367,13 @@ pub struct MapRow {
     /// draws the mode's placeholder in the `fg_placeholder` tier.
     pub value: Option<String>,
     pub focused: bool,
+    /// Where the caret sits in the focused field's value, in characters.
+    ///
+    /// Carried on the row because the frame draws the caret itself: the
+    /// hardware cursor is hidden for the life of the inline frame. A row
+    /// that is not focused ignores it; the frame only splits the value it
+    /// is about to draw in bold when `focused` is true.
+    pub caret: usize,
 }
 
 /// Every problem with a draft, in map order, as `(label, message)`.
@@ -403,6 +410,7 @@ fn settled_draft(draft: &ConnectionDraft) -> Option<ConnectionDraft> {
 fn map_rows(
     draft: &ConnectionDraft,
     focus: FormCursor,
+    caret: usize,
     baseline: Option<&ConnectionDraft>,
 ) -> Vec<MapRow> {
     FormField::ORDER
@@ -430,6 +438,7 @@ fn map_rows(
                 glyph,
                 value: (!blank).then(|| raw.to_string()),
                 focused: focus == FormCursor::Field(*f),
+                caret,
             }
         })
         .collect()
@@ -476,6 +485,14 @@ fn refusal_line(problems: &[(&'static str, String)], nothing_changed: bool) -> S
 pub struct FormMap {
     /// Which row of the map the cursor is on.
     pub cursor: FormCursor,
+    /// Where the caret sits in the field under the cursor, in characters.
+    ///
+    /// The caret belongs to the focused field, not to each row: only one
+    /// row can be edited at a time, and moving to another row puts the
+    /// caret at the end of that row's value. Counting characters rather
+    /// than bytes keeps `←`/`→` honest on a value holding anything wider
+    /// than ASCII.
+    pub caret: usize,
     /// The form's live content. Nothing here has been written anywhere:
     /// the draft becomes a Connection only when the submit row is
     /// accepted, and even then the store decides whether it exists.
@@ -516,6 +533,7 @@ impl FormMap {
     pub fn start() -> Self {
         Self {
             cursor: FormCursor::Field(FormField::Alias),
+            caret: 0,
             draft: ConnectionDraft::default(),
             error: None,
             stored: None,
@@ -532,6 +550,7 @@ impl FormMap {
         let draft = ConnectionDraft::from_connection(target);
         Self {
             cursor: FormCursor::Field(FormField::Alias),
+            caret: draft.alias.chars().count(),
             draft: draft.clone(),
             error: None,
             stored: Some(StoredDraft {
@@ -552,6 +571,7 @@ impl FormMap {
         map_rows(
             &self.draft,
             self.cursor,
+            self.caret,
             self.stored.as_ref().map(|stored| &stored.baseline),
         )
     }
@@ -635,28 +655,67 @@ impl FormMap {
         }
     }
 
-    /// Type into the field under the cursor.
+    /// Type into the field under the cursor, at the caret.
     ///
     /// On the submit row typing does nothing. Appending to whichever field
     /// was last focused would be the worse failure: the user would be
     /// changing a row they are not looking at.
+    ///
+    /// The insertion point is the caret, not the end of the value: `←`
+    /// moves it, so a correction in the middle of a filled field is a
+    /// keystroke rather than a run of Backspaces followed by typing the
+    /// tail again.
     fn typed(mut self, ch: char) -> Self {
         if let FormCursor::Field(field) = self.cursor {
-            let mut value = field.field_of(&self.draft).to_string();
-            value.push(ch);
-            field.commit(&mut self.draft, value);
+            let mut chars: Vec<char> = field.field_of(&self.draft).chars().collect();
+            let at = self.caret.min(chars.len());
+            chars.insert(at, ch);
+            field.commit(&mut self.draft, chars.into_iter().collect());
+            self.caret = at + 1;
             self.error = None;
         }
         self
     }
 
-    /// Delete one character from the field under the cursor.
+    /// Delete the character before the caret.
+    ///
+    /// Backspace is caret-relative for the same reason typing is: after
+    /// `←`, the character the user means to remove is the one they moved
+    /// past, not whatever happens to be at the end of the row.
     fn deleted(mut self) -> Self {
         if let FormCursor::Field(field) = self.cursor {
-            let mut value = field.field_of(&self.draft).to_string();
-            value.pop();
-            field.commit(&mut self.draft, value);
+            let mut chars: Vec<char> = field.field_of(&self.draft).chars().collect();
+            let at = self.caret.min(chars.len());
+            if at > 0 {
+                chars.remove(at - 1);
+                field.commit(&mut self.draft, chars.into_iter().collect());
+                self.caret = at - 1;
+            }
             self.error = None;
+        }
+        self
+    }
+
+    /// Move the caret one character left, stopping at the start.
+    ///
+    /// On the submit row there is no text under the cursor, so the arrow
+    /// changes nothing.
+    fn caret_left(mut self) -> Self {
+        if matches!(self.cursor, FormCursor::Field(_)) {
+            self.caret = self.caret.saturating_sub(1);
+        }
+        self
+    }
+
+    /// Move the caret one character right, stopping at the end.
+    ///
+    /// The bound is the value's length in characters, not bytes: an alias
+    /// may hold anything printable, and one `→` past the last glyph must
+    /// not land inside a multi-byte character.
+    fn caret_right(mut self) -> Self {
+        if let FormCursor::Field(field) = self.cursor {
+            let len = field.field_of(&self.draft).chars().count();
+            self.caret = (self.caret + 1).min(len);
         }
         self
     }
@@ -1459,6 +1518,14 @@ fn form_step(state: &ManageState, key: KeyEvent, map: &FormMap) -> Step {
         KeyCode::Enter => enter_form_step(state, map),
         KeyCode::Down => moved(state, map, map.cursor.down()),
         KeyCode::Up => moved(state, map, map.cursor.up()),
+        KeyCode::Left => Step::state_only(ManageState {
+            phase: Phase::Form(Box::new(map.clone().caret_left())),
+            ..state.clone()
+        }),
+        KeyCode::Right => Step::state_only(ManageState {
+            phase: Phase::Form(Box::new(map.clone().caret_right())),
+            ..state.clone()
+        }),
         KeyCode::Tab => moved(state, map, map.cursor.next()),
         KeyCode::BackTab => moved(state, map, map.cursor.prev()),
         KeyCode::Esc => esc_form_step(state, map),
@@ -1479,11 +1546,18 @@ fn form_step(state: &ManageState, key: KeyEvent, map: &FormMap) -> Step {
 /// Every cursor move produces this one shape, so no arm re-types the spread:
 /// the same map with a different row under the cursor, in the same state.
 fn moved(state: &ManageState, map: &FormMap, cursor: FormCursor) -> Step {
+    let mut next = FormMap {
+        cursor,
+        ..map.clone()
+    };
+    // Entering a row puts the caret after the value: the user has just
+    // chosen where to type, and the end of the current value is the only
+    // place that is predictable before they have moved inside it.
+    if let FormCursor::Field(field) = cursor {
+        next.caret = field.field_of(&next.draft).chars().count();
+    }
     Step::state_only(ManageState {
-        phase: Phase::Form(Box::new(FormMap {
-            cursor,
-            ..map.clone()
-        })),
+        phase: Phase::Form(Box::new(next)),
         ..state.clone()
     })
 }

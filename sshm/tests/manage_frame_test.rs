@@ -1082,6 +1082,56 @@ fn the_map_rail_names_only_what_the_form_reads() {
     }
 }
 
+/// The caret is drawn where the arrows put it, not always after the value.
+#[test]
+fn the_caret_is_drawn_where_the_arrows_put_it() {
+    let open = edit_open();
+    let at_end = map_row(&render(&open), "Alias");
+    assert!(
+        at_end.contains("web-01_"),
+        "the edit map opens with the caret after the seeded alias: {at_end:?}"
+    );
+
+    let left = step(&open, key(KeyCode::Left), Some(&web01())).state;
+    let left = step(&left, key(KeyCode::Left), Some(&web01())).state;
+    let moved = map_row(&render(&left), "Alias");
+    assert!(
+        moved.contains("web-_01"),
+        "two `←` put the caret before the `0`: {moved:?}"
+    );
+
+    let typed = step(&left, plain('9'), Some(&web01())).state;
+    let inserted = map_row(&render(&typed), "Alias");
+    assert!(
+        inserted.contains("web-9_01"),
+        "typing inserts at the caret: {inserted:?}"
+    );
+
+    let right = step(&typed, key(KeyCode::Right), Some(&web01())).state;
+    let moved = map_row(&render(&right), "Alias");
+    assert!(
+        moved.contains("web-90_1"),
+        "`→` moves the drawn caret one character: {moved:?}"
+    );
+}
+
+/// The rail names the text arrows on a field and drops them on the commit row,
+/// where they do nothing.
+#[test]
+fn the_map_rail_hints_the_text_arrows_only_where_they_work() {
+    let on_field = rail_of(&render(&edit_open()));
+    assert!(
+        on_field.contains("←→ text"),
+        "a field reads the text arrows, so the rail must name them: {on_field:?}"
+    );
+
+    let on_submit = rail_of(&render(&at_submit(&edit_open())));
+    assert!(
+        !on_submit.contains("←→ text"),
+        "the ▶ row does not read the text arrows: {on_submit:?}"
+    );
+}
+
 /// On the `▶` row the same key means *save*, and the rail says so.
 #[test]
 fn the_submit_row_rail_says_what_enter_does_there() {

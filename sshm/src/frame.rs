@@ -574,10 +574,14 @@ fn map_row_line(row: &crate::manage::MapRow, placeholder: &str, t: &Theme) -> Li
 
     match &row.value {
         // The typed text is bold and the caret dim: the text is the fact,
-        // the caret is chrome.
+        // the caret is chrome. The value is split at the caret so `←`/`→`
+        // can put it anywhere in the field, not just after the last glyph.
         Some(value) if row.focused => {
-            spans.push(Span::styled(value.clone(), bold));
+            let before: String = value.chars().take(row.caret).collect();
+            let after: String = value.chars().skip(row.caret).collect();
+            spans.push(Span::styled(before, bold));
             spans.push(Span::styled(CARET, dim));
+            spans.push(Span::styled(after, bold));
         }
         Some(value) => spans.push(Span::styled(value.clone(), Style::default().fg(t.fg))),
         None => {
@@ -1434,8 +1438,14 @@ fn state_line(text: &str, t: &Theme) -> Line<'static> {
 /// least-needed segment.
 fn hint_rail_line(mode: FrameMode, flow: &FrameFlow, width: usize, t: &Theme) -> Line<'static> {
     // Declared out here so the borrow outlives the `match` that picks one.
-    const FORM_FIELD: &[&str] = &["Esc back", "Enter next", "↑↓ move", "Ctrl+C quit"];
-    const FORM_SUBMIT: &[&str] = &["Esc back", "Enter save", "↑↓ move", "Ctrl+C quit"];
+    const FORM_FIELD: &[&str] = &[
+        "Esc back",
+        "Enter next",
+        "↑↓ rows",
+        "←→ text",
+        "Ctrl+C quit",
+    ];
+    const FORM_SUBMIT: &[&str] = &["Esc back", "Enter save", "↑↓ rows", "Ctrl+C quit"];
     const CONFIRMING: &[&str] = &["Esc back", "y confirm", "N abort", "Ctrl+C quit"];
 
     // While a confirm is open the rail changes to the answers that confirm
